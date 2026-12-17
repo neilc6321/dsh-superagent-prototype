@@ -351,3 +351,11 @@ export function waitsForPerson(ticket: Ticket): boolean {
   if (report?.state !== 'blocked' && report?.state !== 'failed') return false
   return !ticket.inputs.some(input => input.kind === 'trigger' && input.human && !input.context && input.at > report.at)
 }
+
+/**
+ * Whether `input` is a person's message that may answer the question a ticket holds open in `attention`.
+ * The bus settles that question; this only names the candidate, so nothing here changes delivery.
+ */
+export function answersAttention(ticket: Ticket, input: TicketInput): boolean {
+  return ticket.attention !== undefined && input.kind === 'trigger' && input.human === true
+}

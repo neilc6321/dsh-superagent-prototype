@@ -16,18 +16,26 @@ export function polled(ctx: SourceContext, thread: Thread, now = Date.now()): bo
 export const cursorAt = (started: string): string => new Date(Date.parse(started) - 5000).toISOString()
 /** Polls each subscribed Thread of `source` within the horizon independently; records failures on the Thread as `pollError` (unless `stopped()`) and clears `pollError` on success. */
 export async function pollThreads(ctx: SourceContext, source: string, stopped: () => boolean, poll: (thread: Thread) => Promise<void>,
-  skip: (thread: Thread) => boolean = () => false): Promise<void> {
-  for (const thread of ctx.threads.subscribed(source)) {
-    if (stopped()) return
+  skip: (thread: Thread) => boolean = () => false, options: { after?: string; budgetMs?: number } = {}): Promise<{ done: boolean; after?: string }> {
+  const threads = ctx.threads.subscribed(source)
+  const start = options.after === undefined ? 0 : threads.findIndex(thread => thread.key === options.after) + 1
+  const began = Date.now()
+  let last: string | undefined
+  for (const thread of threads.slice(start)) {
+    if (stopped()) return { done: false, after: last }
     if (skip(thread) || !polled(ctx, thread)) continue
+    // A sweep that outruns its budget stops after the Thread it just read and resumes from `after` in the next round.
+    if (last !== undefined && options.budgetMs !== undefined && Date.now() - began >= options.budgetMs) return { done: false, after: last }
+    last = thread.key
     try {
       await poll(thread)
       ctx.threads.patch(thread.key, { pollError: undefined })
     } catch (error) {
-      if (stopped()) return
+      if (stopped()) return { done: false, after: last }
       ctx.threads.patch(thread.key, { pollError: String(error) })
     }
   }
+  return { done: true }
 }
 /** Waits `ms` or until `signal` aborts using global `setTimeout` so test fake timers can drive polling loops. */
 export function pause(ms: number, signal: AbortSignal): Promise<void> {

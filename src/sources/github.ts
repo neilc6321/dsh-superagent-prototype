@@ -141,7 +141,9 @@ async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
       const failed = pollFailure(failures, config?.failuresBeforeError ?? 1, error)
       if (!signal.aborted && failed) ctx.report('github', failed)
     }
-    await pause(Math.max(interval, ctx.config<GithubConfig>(SOURCE)?.pollSeconds ?? 60) * 1000, signal)
+    // While a sweep is unfinished the next round starts at once: notifications are re-read cheaply (HTTP 304 when unchanged) instead of waiting behind the whole Thread list.
+    const wait = ctx.state.get(KV.github.sweep) ? THREAD_SWEEP_PAUSE_MS : Math.max(interval, ctx.config<GithubConfig>(SOURCE)?.pollSeconds ?? 60) * 1000
+    await pause(wait, signal)
   }
 }
 interface Round {
@@ -154,6 +156,10 @@ const newRound = (signal?: AbortSignal): Round => ({ started: new Date().toISOSt
 const stopped = (ctx: SourceContext, round: Round): boolean => !!round.signal?.aborted || !ctx.config(SOURCE)
 export interface Retry { since: string; pr: boolean; failedAt?: string; attempts?: number }
 const RETRY_WINDOW_MS = 24 * 3600_000
+/** Longest one round spends on subscribed Threads; an unfinished sweep resumes in the next round after `THREAD_SWEEP_PAUSE_MS`. */
+const THREAD_SWEEP_BUDGET_MS = 60_000
+/** Wait before the round resuming an unfinished Thread sweep, so notifications are never starved by a long Thread list. */
+const THREAD_SWEEP_PAUSE_MS = 5_000
 /** True when GitHub returns HTTP 410 (Gone); HTTP 404 is retried because it can indicate revoked access to a private repository. */
 const deleted = (error: unknown): boolean => error instanceof CliError && error.code === 410
 /** Records a failed read on the Thread and in the round; deleted (410) or abandoned (24h+) threads do not fail the round. */
@@ -428,14 +434,15 @@ function nameThread(ctx: SourceContext, number: number, title: string): void {
 }
 /** Polls subscribed Issue and PR Threads not already read in this round; a deleted (410) Issue is still polled within the horizon (costing one read) and does not fail the round. */
 export async function pollThreads(ctx: SourceContext, signal?: AbortSignal, round = newRound(signal)): Promise<void> {
-  await pollEach(ctx, SOURCE, () => stopped(ctx, round), async thread => {
+  const { done, after } = await pollEach(ctx, SOURCE, () => stopped(ctx, round), async thread => {
     try { await pollThread(ctx, round, thread) }
     catch (error) {
       if (stopped(ctx, round)) throw error
       if (deleted(error)) round.dropped.push(Number(thread.ref.id)); else round.failures.push(`${thread.key}: ${String(error)}`)
       throw error
     }
-  }, thread => round.read.has(Number(thread.ref.id)))
+  }, thread => round.read.has(Number(thread.ref.id)), { after: ctx.state.get(KV.github.sweep), budgetMs: THREAD_SWEEP_BUDGET_MS })
+  ctx.state.set(KV.github.sweep, done ? undefined : after)
 }
 async function pollThread(ctx: SourceContext, round: Round, thread: Thread): Promise<void> {
   // The default branch's CI Thread has no Issue or PR to read; its CI arrives as Triggers.
