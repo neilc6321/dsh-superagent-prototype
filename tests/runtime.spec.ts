@@ -761,11 +761,19 @@ it('asks a question where the human message that raised it was written, not in t
   await runTool(sessionId, 'orchestrator_report', { state: 'progress', summary: 'no stop reason is recorded', human_action: 'Keep the PR and record the reason in a follow-up?', question_for_trigger_id: review.id })
   const queued = vi.spyOn(runtime.outbox, 'send')
   await runTool(runtime.masterId, 'orchestrator_reply', { ticket_id: ticket.id, purpose: 'attention', human_action: 'Keep the PR and record the reason in a follow-up?', text: 'Keep the PR and record the reason in a follow-up?' })
-  expect(queued.mock.calls.at(-1)![0].channel).toEqual(review.channel)
+  expect(queued.mock.calls.at(-1)![0]).toMatchObject({ channel: review.channel, intent: 'question', question: 'Keep the PR and record the reason in a follow-up?' })
   // A question about the ticket as a whole still goes to where the ticket started.
   await runTool(sessionId, 'orchestrator_report', { state: 'progress', summary: 'y', human_action: 'Desktop too?' })
   await runTool(runtime.masterId, 'orchestrator_reply', { ticket_id: ticket.id, purpose: 'attention', human_action: 'Desktop too?', text: '要不要也改桌面端？' })
-  expect(queued.mock.calls.at(-1)![0].channel).toEqual(trigger.channel)
+  expect(queued.mock.calls.at(-1)![0]).toMatchObject({ channel: trigger.channel, text: '要不要也改桌面端？', intent: 'question', question: 'Desktop too?' })
+})
+
+it('keeps orchestrator_ask questions marked with intent and their full question text', async () => {
+  const { sessionId } = await acceptedTicket()
+  const queued = vi.spyOn(runtime.outbox, 'send')
+  expect(await runTool(sessionId, 'orchestrator_ask', { question: 'Desktop too?', comment: '要不要也改桌面端？Desktop too?' }))
+    .toEqual({ asked: true, question: 'Desktop too?' })
+  expect(queued.mock.calls.at(-1)![0]).toMatchObject({ kind: 'reply', text: '要不要也改桌面端？Desktop too?', intent: 'question', question: 'Desktop too?' })
 })
 
 it('finds triggers by #PR number, GitHub link prefix and Feishu message id', async () => {
@@ -1210,10 +1218,11 @@ describe('the order of a Ticket\'s messages to one conversation', () => {
 it('keeps the receipt of a message withdrawn while it went out, so its id is not queued again', async () => {
   const { trigger } = await acceptedTicket()
   vi.spyOn(runtime.sources, 'send').mockImplementation(async message => { runtime.outbox.withdraw(message.id); return 'sent' })
-  runtime.outbox.send({ id: 'raced', channel: trigger.channel!, text: 'Done', kind: 'reply' })
+  runtime.outbox.send({ id: 'raced', channel: trigger.channel!, text: 'Done', kind: 'reply', intent: 'question', question: 'Which color?' })
   await runtime.sendReplies()
   runtime.outbox.send({ id: 'raced', channel: trigger.channel!, text: 'Again', kind: 'reply' })
-  expect([runtime.store.receipts.get('raced'), runtime.effects.pending('reply')]).toEqual([expect.objectContaining({ text: 'Done', status: 'sent' }), false])
+  expect([runtime.store.receipts.get('raced'), runtime.effects.pending('reply')])
+    .toEqual([expect.objectContaining({ text: 'Done', status: 'sent', intent: 'question', question: 'Which color?' }), false])
 })
 
 it('resumes several ended tickets on one thread from one message without the launch waiting on itself', async () => {
