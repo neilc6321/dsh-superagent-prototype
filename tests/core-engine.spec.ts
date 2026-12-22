@@ -1032,6 +1032,8 @@ describe('replies', () => {
     h.engine.report(ticketId, { state: 'progress', summary: 'Yes', answers: '2' })
     expect(h.engine.reply({ purpose: 'answer', triggerId: '2', text: 'Yes' })).toMatchObject({ status: 'pending', reused: false })
     expect(h.outbox.at(-1)).toMatchObject({ channel: asked.channel, text: 'Yes', kind: 'reply' })
+    expect(h.outbox.at(-1)).not.toHaveProperty('intent')
+    expect(h.outbox.at(-1)).not.toHaveProperty('question')
     expect(h.repo.tickets.get(ticketId)!.answers).toEqual([])
     expect(() => h.engine.reply({ purpose: 'result', ticketId, text: 'Done' })).toThrow(new UserError('notReady'))
     h.engine.report(ticketId, { state: 'progress', summary: 'asking', question: 'Which color?', askedBy: '2' })
@@ -1041,12 +1043,15 @@ describe('replies', () => {
     expect(() => h.engine.reply({ purpose: 'attention', ticketId: quiet, text: 'Anything to send.' })).toThrow(new UserError('notAttention'))
     expect(() => h.engine.reply({ purpose: 'attention', ticketId: quiet, question: '', text: 'Anything to send.' })).toThrow(new UserError('notAttention'))
     const attention = h.repo.tickets.get(ticketId)!.attention!
-    expect(h.engine.reply({ purpose: 'attention', ticketId, question: 'Which color?', text: 'Which color?' }).id).toBe(key('attention-reply', attention.id))
-    // A question goes where the message that raised it was written.
-    expect(h.outbox.at(-1)!.channel).toEqual(asked.channel)
+    expect(h.engine.reply({ purpose: 'attention', ticketId, question: 'Which color?', text: '请确认颜色。' }).id).toBe(key('attention-reply', attention.id))
+    // Attention carries its question marker and the full question text, separate from the notification text, where the
+    // message that raised it was written.
+    expect(h.outbox.at(-1)).toMatchObject({ channel: asked.channel, text: '请确认颜色。', kind: 'reply', intent: 'question', question: 'Which color?' })
     h.engine.report(ticketId, { state: 'ready', summary: 'Done' })
     expect(h.engine.reply({ purpose: 'result', ticketId, text: 'Done' })).toMatchObject({ status: 'pending' })
-    expect(h.outbox.at(-1)!.channel).toEqual(trigger('1').channel)
+    expect(h.outbox.at(-1)).toMatchObject({ channel: trigger('1').channel, text: 'Done', kind: 'reply' })
+    expect(h.outbox.at(-1)).not.toHaveProperty('intent')
+    expect(h.outbox.at(-1)).not.toHaveProperty('question')
   })
 })
 describe('ticket commands', () => {

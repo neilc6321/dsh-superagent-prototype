@@ -35,7 +35,7 @@ export function askTool(host: AskToolsHost, ticket: Ticket): Tool {
         const updated = host.engine.report(ticketId, report)
         const relay = reportRelay(updated, report)
         if (relay) host.sessions.relay(relay.id, relay.text)
-        host.outbox.send({ id: randomUUID(), channel, text: args.comment, kind: "reply", ticketId, intent: "question" })
+        host.outbox.send({ id: randomUUID(), channel, text: args.comment, kind: "reply", ticketId, intent: "question", question: args.question })
         return { asked: true, question: args.question }
       })
     },
