@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  check:
+    name: pnpm check
+    runs-on: [self-hosted, linux, x64, dev01]
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      XDG_DATA_HOME: ${{ runner.temp }}/xdg-data
+      XDG_CACHE_HOME: ${{ runner.temp }}/xdg-cache
+      XDG_STATE_HOME: ${{ runner.temp }}/xdg-state
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check
+        run: pnpm check
